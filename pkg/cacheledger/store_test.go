@@ -308,3 +308,28 @@ func TestMemoryStoreMaxEntriesEvictsTheLeastRecentlyUsed(t *testing.T) {
 		t.Fatalf("held %d after the sweep, want 0", got)
 	}
 }
+
+// A hash evicted from the middle of a retained prefix cuts the next match at
+// the hole, and that request records the hole again, so the one after it
+// matches the whole prefix.
+func TestMemoryStoreHealsAHoleInAPrefix(t *testing.T) {
+	ctx := context.Background()
+	s := NewMemoryStore()
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	prompt := []uint64{1, 2, 3, 4, 5}
+	if _, err := s.MatchAndTouch(ctx, "t", prompt, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	delete(s.shard("t").tenants["t"], 3)
+
+	for _, want := range []int{2, 5} {
+		m, err := s.MatchAndTouch(ctx, "t", prompt, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Blocks != want {
+			t.Fatalf("matched %d blocks, want %d", m.Blocks, want)
+		}
+	}
+}
