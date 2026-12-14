@@ -46,22 +46,70 @@ func (s *MemoryStore) SetMaxEntries(n int64) {
 
 // entryBudget bounds the entries a MemoryStore holds, block hashes and
 // breakpoint markers together, so a burst of unique prompts cannot grow the
-// process past its memory limit. A new entry past the bound is not recorded:
-// the ledger then under-reports a later hit on it, which fails open, instead
-// of running out of memory. Refreshing an entry already held is always
-// allowed.
+// process past its memory limit. A full store makes room for a new entry by
+// evicting the least recently used block hash (see evictOne).
 type entryBudget struct {
 	max     int64 // zero: unbounded
 	held    atomic.Int64
+	evicted atomic.Int64
 	dropped atomic.Int64
 }
 
-func (b *entryBudget) take() bool {
-	if b.held.Add(1) > b.max && b.max > 0 {
-		b.held.Add(-1)
-		b.dropped.Add(1)
+// evictionSamples is how many block hashes a full store samples to pick the
+// one to evict, as Redis does for its approximated LRU: more samples pick a
+// victim closer to the true least recently used one, at more cost per insert.
+const evictionSamples = 8
+
+// admit reserves room for one new entry in the shard, evicting the least
+// recently used block hash when the store is full. It reports false only when
+// the store is full and this shard holds no block hash to evict; the entry is
+// then not recorded.
+func (sh *memoryShard) admit() bool {
+	b := sh.budget
+	if b.max <= 0 || b.held.Add(1) <= b.max {
+		return true
+	}
+	b.held.Add(-1)
+	if sh.evictOne() {
+		b.evicted.Add(1)
+		return true // the evicted entry's room goes to the new one
+	}
+	b.dropped.Add(1)
+	return false
+}
+
+// evictOne removes the block hash with the earliest expiry among a random
+// sample of the shard's. Every touch sets a hash's expiry to now plus the TTL
+// and expiry only moves later, so under one TTL the earliest expiry is the
+// least recently used hash; with mixed TTLs it is the one closest to expiring.
+// Go starts each map iteration at a random position, so the first entries a
+// range visits are a random sample. An expired hash, which the next sweep would
+// drop anyway, is always the first choice. A tenant map left empty is removed
+// by the sweep, not here: a caller may be inserting into it.
+func (sh *memoryShard) evictOne() bool {
+	var (
+		victimMap map[uint64]time.Time
+		victim    uint64
+		victimExp time.Time
+		sampled   int
+	)
+	for _, entries := range sh.tenants {
+		for h, exp := range entries {
+			if sampled == 0 || exp.Before(victimExp) {
+				victimMap, victim, victimExp = entries, h, exp
+			}
+			if sampled++; sampled == evictionSamples {
+				break
+			}
+		}
+		if sampled == evictionSamples {
+			break
+		}
+	}
+	if sampled == 0 {
 		return false
 	}
+	delete(victimMap, victim)
 	return true
 }
 
@@ -129,7 +177,7 @@ func (s *MemoryStore) MatchBreakpoints(_ context.Context, tenant string, hashes 
 	mark := func(blocks int) {
 		h, expiry := hashes[blocks-1], now.Add(ttls[blocks-1])
 		exp, found := markers[h]
-		if !found && !sh.budget.take() {
+		if !found && !sh.admit() {
 			return
 		}
 		if !found || exp.Before(expiry) {
@@ -184,7 +232,7 @@ func (sh *memoryShard) extend(tenant string, hashes []uint64, expiry time.Time) 
 	}
 	for _, h := range hashes {
 		exp, found := entries[h]
-		if !found && !sh.budget.take() {
+		if !found && !sh.admit() {
 			continue
 		}
 		if !found || exp.Before(expiry) {
@@ -234,8 +282,14 @@ func (s *MemoryStore) RegisterMetrics(reg prometheus.Registerer) {
 			return float64(s.budget.max)
 		}),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "llm_d_cache_ledger_memory_evicted_entries_total",
+			Help: "Block hashes the in-memory store evicted, least recently used first, to stay within --max-entries. Each can turn a later hit into a reported miss.",
+		}, func() float64 {
+			return float64(s.budget.evicted.Load())
+		}),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
 			Name: "llm_d_cache_ledger_memory_dropped_entries_total",
-			Help: "New entries the in-memory store did not record because it held --max-entries. Each can turn a later hit into a reported miss.",
+			Help: "New entries the in-memory store did not record: it held --max-entries and the shard had no block hash to evict.",
 		}, func() float64 {
 			return float64(s.budget.dropped.Load())
 		}),

@@ -252,25 +252,53 @@ func TestRedisKeyDoesNotCollideAcrossTenants(t *testing.T) {
 	}
 }
 
-func TestMemoryStoreMaxEntries(t *testing.T) {
+func TestMemoryStoreMaxEntriesEvictsTheLeastRecentlyUsed(t *testing.T) {
 	ctx := context.Background()
 	s := NewMemoryStore()
 	s.SetMaxEntries(3)
 	now := time.Unix(1000, 0)
 	s.now = func() time.Time { return now }
-
-	if _, err := s.MatchAndTouch(ctx, "t", []uint64{1, 2, 3, 4, 5}, time.Minute); err != nil {
-		t.Fatal(err)
+	touch := func(hashes ...uint64) Match {
+		t.Helper()
+		m, err := s.MatchAndTouch(ctx, "t", hashes, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
 	}
+	held := func(h uint64) bool {
+		_, ok := s.shard("t").tenants["t"][h]
+		return ok
+	}
+
+	touch(1)
+	now = now.Add(time.Second)
+	touch(2)
+	now = now.Add(time.Second)
+	touch(3)
+	now = now.Add(time.Second)
+	touch(1) // 1 is now the most recently used; 2 the least
+	now = now.Add(time.Second)
+	touch(4)
+
 	if blocks, _ := s.size(); blocks != 3 {
 		t.Fatalf("held %d entries, want the bound of 3", blocks)
 	}
-	if got := s.budget.dropped.Load(); got != 2 {
-		t.Errorf("dropped %d, want 2", got)
+	if held(2) || !held(1) || !held(3) || !held(4) {
+		t.Errorf("held 1:%v 2:%v 3:%v 4:%v, want 2 evicted", held(1), held(2), held(3), held(4))
 	}
-	m, _ := s.MatchAndTouch(ctx, "t", []uint64{1, 2, 3, 4, 5}, time.Minute)
-	if m.Blocks != 3 {
-		t.Errorf("matched %d blocks, want the 3 recorded", m.Blocks)
+	if got := s.budget.evicted.Load(); got != 1 {
+		t.Errorf("evicted %d, want 1", got)
+	}
+
+	// A prompt longer than the bound keeps its last blocks: each evicts an older one.
+	now = now.Add(time.Second)
+	touch(10, 11, 12, 13, 14)
+	if got := s.budget.held.Load(); got != 3 {
+		t.Errorf("held %d after a long prompt, want 3", got)
+	}
+	if got := s.budget.dropped.Load(); got != 0 {
+		t.Errorf("dropped %d, want 0 while there is something to evict", got)
 	}
 
 	// Expired entries are swept and free the budget.
@@ -278,11 +306,5 @@ func TestMemoryStoreMaxEntries(t *testing.T) {
 	s.sweep()
 	if got := s.budget.held.Load(); got != 0 {
 		t.Fatalf("held %d after the sweep, want 0", got)
-	}
-	if _, err := s.MatchAndTouch(ctx, "t", []uint64{6, 7, 8}, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if blocks, _ := s.size(); blocks != 3 {
-		t.Errorf("held %d entries after the sweep, want 3", blocks)
 	}
 }
