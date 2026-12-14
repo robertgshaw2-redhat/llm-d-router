@@ -25,6 +25,7 @@ import (
 	"github.com/llm-d/llm-d-router/pkg/common/grpc/vllm/vllmwire"
 	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
 	"github.com/llm-d/llm-d-router/pkg/common/routing"
+	"github.com/llm-d/llm-d-router/pkg/common/usage"
 )
 
 var hopByHopHeaders = map[string]bool{
@@ -268,6 +269,17 @@ type RequestContext struct {
 	// nil semantics of PrefillCachedTokens and is left nil under the same
 	// conditions, including a prefiller that measured no write count.
 	PrefillCreatedCacheTokens *int
+	// LedgerCacheUsage is the prompt-cache accounting the cache ledger
+	// reported: the prompt tokens the tenant sent within the retention window,
+	// whether or not an engine still held them, and on the Messages API the
+	// tokens this request wrote. Set by the cache-ledger step; when set, the
+	// decode step reports it in place of PrefillCachedTokens. nil means no
+	// ledger answer applies to this request.
+	LedgerCacheUsage *usage.CacheUsage
+	// LedgerReportOnly keeps LedgerCacheUsage out of the response: the
+	// client sees the engine's counts and the ledger's answer only reaches
+	// the metrics. Set by the cache-ledger step's report_only parameter.
+	LedgerReportOnly bool
 	// PeerTopology carries the prefill endpoint's encoded topology from the
 	// prefill response to the decode request, for topology-affinity-filter
 	// and topology-affinity-scorer running in the decode EPP's profile.

@@ -53,8 +53,8 @@ three: what this page does not list is on EPP's endpoint (see [Metrics](metrics.
 
 The `step` and `upstream` labels carry the same values, but measure different boundaries: a step is a pipeline stage, while an upstream is a single outbound call. They diverge where a stage is not one call: the `encode` step fans out one concurrent sub-request per multimodal entry, so a request with six images records one `step="encode"` observation and six `upstream="encode"` observations. async-broker diverges the other way: it makes many Redis calls per request but counts only the enqueue, so its held-wait poll loop does not inflate the counter.
 
-- **`step`**: A stage of the internal pipeline, observed once per request per stage. Covers local work and all outbound calls made by that stage. The label value is the step's registered `Name()` (see `pipeline.Register`), so its cardinality is bounded by the set of registered pipeline steps. Values in the built-in registry: `async-broker`, `render`, `replace-media-urls`, `encode`, `prefill`, `conditional-decode`, `decode`, and `omni-stage/<profile>`. The omni-stage step names itself per configured stage (for example `omni-stage/thinker`), so its cardinality is bounded by the stages configured in the pipeline rather than by a single registered value. See [Coordinator Architecture](coordinator_architecture.md).
-- **`upstream`**: A single outbound call, whatever its destination. Values: `async-broker`, `render`, `replace-media-urls`, `encode`, `prefill`, `conditional-decode`, `decode`, `omni-stage`. A step that gains an outbound call gains a value here. async-broker names its enqueue call to Redis; its result lookups are not counted.
+- **`step`**: A stage of the internal pipeline, observed once per request per stage. Covers local work and all outbound calls made by that stage. The label value is the step's registered `Name()` (see `pipeline.Register`), so its cardinality is bounded by the set of registered pipeline steps. Values in the built-in registry: `async-broker`, `render`, `replace-media-urls`, `cache-ledger`, `encode`, `prefill`, `conditional-decode`, `decode`, and `omni-stage/<profile>`. The omni-stage step names itself per configured stage (for example `omni-stage/thinker`), so its cardinality is bounded by the stages configured in the pipeline rather than by a single registered value. See [Coordinator Architecture](coordinator_architecture.md).
+- **`upstream`**: A single outbound call, whatever its destination. Values: `async-broker`, `render`, `replace-media-urls`, `cache-ledger`, `cache-ledger-render`, `encode`, `prefill`, `conditional-decode`, `decode`, `omni-stage`. A step that gains an outbound call gains a value here. async-broker names its enqueue call to Redis; its result lookups are not counted. `cache-ledger` is the gRPC call to the cache ledger and `cache-ledger-render` a render of a request prefix to locate a cache breakpoint.
 - **`path`**: The sequence of disaggregation phases a request actually executed. Values: `decode-only`, `prefill-decode`, `encode-prefill-decode`. `encode-decode` is intentionally unreachable because encode implies prefill.
 
 ## Error classes
@@ -131,7 +131,7 @@ Recorded by the pipeline executor, which brackets every step it runs. This famil
 
 Label set `{upstream}` (one outbound call, not a pipeline stage, see [Labels](#labels)).
 
-Recorded by every step that calls out: render to the renderer service, replace-media-urls to image URLs, and conditional-decode, encode, prefill, and decode to the gateway. The step family answers where time went in the pipeline; this family answers how many external calls a request made and how slow each one was.
+Recorded by every step that calls out: render to the renderer service, replace-media-urls to image URLs, cache-ledger to the cache ledger and the renderer, and conditional-decode, encode, prefill, and decode to the gateway. The step family answers where time went in the pipeline; this family answers how many external calls a request made and how slow each one was.
 
 | Name | Type | Notes |
 |---|---|---|
@@ -181,6 +181,22 @@ Recorded by the decode and conditional-decode steps when `pipeline.force_stream`
 #### `force_stream_buffered_bytes` (Gauge)
 *   **Labels:** `step` (`decode` or `conditional-decode`)
 *   **Description:** Bytes currently reserved against the shared `force_stream_buffer_size` budget by in-flight forced requests of each step. Both steps reserve from one budget, so the sum over `step` is what the budget bounds. A request reserves for its generated reply and, on the Responses API, also its own body size, since the reply echoes the request fields. It returns to 0 when no forced request is in flight. It counts wire bytes, not process memory.
+### Cache ledger family
+
+Recorded by the `cache-ledger` step, and for the comparison with the engine by the decode step once
+the response is complete. The family, its PromQL, and the ledger service's own metrics are described
+in [Cache Ledger: Observability](cache_ledger.md#observability).
+
+| Name | Type | Notes |
+|---|---|---|
+| `cache_ledger_requests_total` | Counter | Labels `route`, `result`. |
+| `cache_ledger_prompt_tokens_total` | Counter | Labels `model_name`, `route`. |
+| `cache_ledger_read_tokens_total` | Counter | Labels `model_name`, `route`. |
+| `cache_ledger_write_tokens_total` | Counter | Labels `model_name`, `route`, `ttl`. |
+| `cache_ledger_compared_tokens_total` | Counter | Labels `model_name`, `route`, `source`. |
+| `cache_ledger_hit_gap_ratio` | Histogram | Label `route`; linear buckets from -1 to 1. |
+| `cache_ledger_breakpoints_total` | Counter | Labels `route`, `result`. |
+| `cache_ledger_phase_duration_seconds` | Histogram | Label `phase`; exponential buckets from 100 us. |
 
 ## Relationship to EPP metrics
 
@@ -188,7 +204,7 @@ Recorded by the decode and conditional-decode steps when `pipeline.force_stream`
 |---|---|---|
 | Request family (`llm_d_coordinator_request_total`, etc.) | `llm_d_epp_*` (same names) | Coordinator counts single client requests at entry; EPP counts every sub-request reaching the gateway. EPP adds flow-control labels (`fairness_id`, `priority`). |
 | `llm_d_coordinator_execution_path_total` | `llm_d_epp_disagg_decision_total` | Coordinator observes the phases that actually ran on the client request; EPP records the routing decision that was made and adds plugin labels. The coordinator's `path` and the EPP's `decision_type` take the same values. |
-| `llm_d_coordinator_step_*`, `llm_d_coordinator_upstream_request_*`, `llm_d_coordinator_conditional_decode_probes_total`, `llm_d_coordinator_force_stream_*` | None | Unique to coordinator. |
+| `llm_d_coordinator_step_*`, `llm_d_coordinator_upstream_request_*`, `llm_d_coordinator_conditional_decode_probes_total`, `llm_d_coordinator_force_stream_*`, `llm_d_coordinator_cache_ledger_*` | None | Unique to coordinator. |
 
 **EPP-only metrics:** Scheduling, flow control, and pool aggregates have no coordinator counterpart. EPP's token counts and TTFT do, but they are per request: the same prompt reaches EPP on more than one request, and decode-request TTFT starts after render, encode, and prefill have finished, so neither describes a client request. Only the coordinator sees a client request as one request: its `request_ttft_seconds` and `request_input_tokens` describe that request. See [Deliberate omissions](#deliberate-omissions) for what else it could report and why it does not today.
 
@@ -196,7 +212,7 @@ Recorded by the decode and conditional-decode steps when `pipeline.force_stream`
 
 ### Output and cached token counts
 
-The coordinator emits no output or cached token-count metrics. Those values live in the vLLM `usage` block, and reading them means parsing the streamed SSE response. The decode step parses the usage frame only on a disaggregated request, and only to rewrite the cached-token count, in the schema the route documents, to the prefill worker's; every other frame is proxied straight to the client and no count is extracted. A force-streamed request is parsed whole to reassemble it, but its usage block is passed to the client without recording a count. Input tokens are recorded (see [`request_input_tokens`](#request-family)): the renderer returns the token IDs, so the count is in hand after render, with no response parsing and no dependency on EPP.
+The coordinator emits no output token-count metrics, and cached token counts only through the [cache ledger family](#cache-ledger-family). Those values live in the vLLM `usage` block, and reading them means parsing the streamed SSE response. The decode step parses the usage frame only when it rewrites the cache counts (on a disaggregated request, or one the cache ledger answered), when the cache ledger compares its answer with the engine's, and for the prompt-token parity check; a force-streamed request is parsed whole to reassemble it. Input tokens are recorded (see [`request_input_tokens`](#request-family)): the renderer returns the token IDs, so the count is in hand after render, with no response parsing and no dependency on EPP.
 
 ### Per-request image visibility
 

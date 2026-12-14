@@ -87,6 +87,11 @@ generate-proto-vllm-engine: protoc-gen-go protoc-gen-go-grpc ## Generate Go bind
 		--go_out=module=github.com/llm-d/llm-d-router:. \
 		--go-grpc_out=module=github.com/llm-d/llm-d-router:. \
 		pkg/epp/framework/plugins/requesthandling/parsers/vllmgrpc/api/proto/*.proto
+	PATH="$(LOCALBIN):$$PATH" $(PROTOC) \
+		-I pkg/cacheledger/api/proto \
+		--go_out=module=github.com/llm-d/llm-d-router:. \
+		--go-grpc_out=module=github.com/llm-d/llm-d-router:. \
+		pkg/cacheledger/api/proto/*.proto
 
 generate-proto-vllm-upstream: buf protoc-gen-go protoc-gen-go-grpc ## Generate upstream vLLM Go bindings from vllm-project/vllm@$(VLLM_REF).
 	PATH="$(LOCALBIN):$$PATH" $(BUF) generate \

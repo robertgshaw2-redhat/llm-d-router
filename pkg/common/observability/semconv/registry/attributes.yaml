@@ -3,6 +3,31 @@ groups:
     type: attribute_group
     brief: Custom llm-d router trace attributes.
     attributes:
+      - id: llm_d.coordinator.cache_ledger.breakpoints
+        type: int
+        brief: "The cache breakpoints the cache-ledger step asked the ledger about."
+        stability: development
+        annotations:
+          go.name: LLMDCoordinatorCacheLedgerBreakpoints
+      - id: llm_d.coordinator.cache_ledger.read_tokens
+        type: int
+        brief: "The prompt tokens the cache ledger reported as read from the cache."
+        stability: development
+        annotations:
+          go.name: LLMDCoordinatorCacheLedgerReadTokens
+      - id: llm_d.coordinator.cache_ledger.result
+        type: string
+        brief: "How the cache-ledger step handled the request."
+        stability: development
+        examples: ["answered"]
+        annotations:
+          go.name: LLMDCoordinatorCacheLedgerResult
+      - id: llm_d.coordinator.cache_ledger.write_tokens
+        type: int
+        brief: "The prompt tokens the cache ledger reported as written to the cache."
+        stability: development
+        annotations:
+          go.name: LLMDCoordinatorCacheLedgerWriteTokens
       - id: llm_d.coordinator.pipeline.execution_path
         type: string
         brief: "The step combination a request took."

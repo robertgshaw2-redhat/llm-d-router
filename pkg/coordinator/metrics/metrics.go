@@ -24,6 +24,8 @@ import (
 	"errors"
 	"fmt"
 
+	reqcommon "github.com/llm-d/llm-d-router/pkg/common/request"
+
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -66,6 +68,10 @@ const (
 	UpstreamConditionalDecode = "conditional-decode"
 	UpstreamDecode            = "decode"
 	UpstreamOmniStage         = "omni-stage"
+	UpstreamCacheLedger       = "cache-ledger"
+	// UpstreamCacheLedgerRender is a render of a request prefix the
+	// cache-ledger step makes to locate a breakpoint.
+	UpstreamCacheLedgerRender = "cache-ledger-render"
 )
 
 // Result label values for conditional_decode_probes_total. Deferred is a cache
@@ -110,6 +116,64 @@ const (
 	RouteMessages        = "messages"
 	RouteGenerate        = "generate"
 	RouteUnknown         = "unknown"
+)
+
+// InferenceRoute maps an inbound path onto the bounded route label.
+func InferenceRoute(path string) string {
+	switch path {
+	case reqcommon.PathChatCompletions:
+		return RouteChatCompletions
+	case reqcommon.PathCompletions:
+		return RouteCompletions
+	case reqcommon.PathResponses:
+		return RouteResponses
+	case reqcommon.PathMessages:
+		return RouteMessages
+	case reqcommon.PathVLLMGenerate, reqcommon.PathSGLangGenerate:
+		return RouteGenerate
+	default:
+		return RouteUnknown
+	}
+}
+
+// Result label values for cache_ledger_requests_total. Answered is a request
+// the ledger answered. Rejected is one whose caching fields its API would
+// reject. NoTenant and NoTokens are skipped requests; LedgerError is a ledger
+// call that failed or timed out. Every result but answered leaves the
+// engine's counts in the response.
+const (
+	CacheLedgerAnswered    = "answered"
+	CacheLedgerRejected    = "rejected"
+	CacheLedgerNoTenant    = "no_tenant"
+	CacheLedgerNoTokens    = "no_tokens"
+	CacheLedgerLedgerError = "ledger_error"
+)
+
+// Result label values for cache_ledger_breakpoints_total. A breakpoint is
+// located at the end of the prompt, from a remembered position, or by a
+// render; or dropped because it covers too few tokens, or could not be
+// located.
+const (
+	BreakpointAtEnd       = "end"
+	BreakpointRemembered  = "remembered"
+	BreakpointRendered    = "rendered"
+	BreakpointTooShort    = "too_short"
+	BreakpointUnlocatable = "unlocatable"
+)
+
+// Phase label values for cache_ledger_phase_duration_seconds.
+const (
+	CacheLedgerPhaseLocate = "locate"
+	CacheLedgerPhaseLedger = "ledger"
+	CacheLedgerPhaseTotal  = "total"
+)
+
+// Source label values for cache_ledger_compared_tokens_total: the prompt
+// tokens of a compared request, the ledger's cache reads, and the engine's.
+const (
+	ComparedPrompt = "prompt"
+	ComparedLedger = "ledger"
+	ComparedEngine = "engine"
 )
 
 // MediaType label values for media_items. The coordinator currently
@@ -203,6 +267,14 @@ func allCollectors() []resettableCollector {
 		responseSize,
 		promptTokenMismatchTotal,
 		bodyFieldsSanitizedTotal,
+		cacheLedgerRequests,
+		cacheLedgerPromptTokens,
+		cacheLedgerReadTokens,
+		cacheLedgerWriteTokens,
+		cacheLedgerComparedTokens,
+		cacheLedgerHitGap,
+		cacheLedgerBreakpoints,
+		cacheLedgerPhaseDuration,
 	}
 }
 

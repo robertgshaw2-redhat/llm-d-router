@@ -33,6 +33,8 @@ type cachedTokensUsageRewriter struct {
 	header             http.Header
 	cachedTokens       *int
 	createdCacheTokens *int
+	cache              *CacheUsage
+	apiType            reqcommon.APIType
 	onUsage            func(block map[string]any)
 	dropUsageOnly      bool
 	// passthrough is set when no option can change a byte: the writer then
@@ -66,6 +68,11 @@ type Options struct {
 	// option with the prefiller's measurement so the client sees the writes;
 	// left unset when the prefiller measured none.
 	CreatedCacheTokens *int
+	// Cache, when set, replaces the cache read and write counts of every
+	// usage block in the schema of APIType (see setMessagesUsage and
+	// setOpenAIUsage), and takes precedence over CachedTokens.
+	Cache   *CacheUsage
+	APIType reqcommon.APIType
 	// OnUsage is called with each usage block the response carries, decoded,
 	// before any rewrite. Streamed responses can carry more than one.
 	OnUsage func(block map[string]any)
@@ -106,9 +113,11 @@ func NewResponseWriter(
 		header:             w.Header(),
 		cachedTokens:       opts.CachedTokens,
 		createdCacheTokens: opts.CreatedCacheTokens,
+		cache:              opts.Cache,
+		apiType:            opts.APIType,
 		onUsage:            opts.OnUsage,
 		dropUsageOnly:      opts.DropUsageOnlyFrame,
-		passthrough:        opts.CachedTokens == nil && opts.CreatedCacheTokens == nil && !opts.DropUsageOnlyFrame,
+		passthrough:        opts.CachedTokens == nil && opts.CreatedCacheTokens == nil && opts.Cache == nil && !opts.DropUsageOnlyFrame,
 		streaming:          streaming,
 	}
 	// httpsnoop preserves optional ResponseWriter interfaces such as
@@ -449,7 +458,7 @@ func (r *cachedTokensUsageRewriter) processJSON(body []byte) ([]byte, bool) {
 		return nil, false
 	}
 	block, wrapper := r.observe(response)
-	if !r.rewritesCounts() || !rewritable(wrapper) || !r.applyTokenCounts(block) {
+	if !r.rewriteBlock(block, wrapper) {
 		return body, true
 	}
 	return marshalWithUsage(response, wrapper, block, body), true
@@ -517,7 +526,7 @@ func (r *cachedTokensUsageRewriter) processSSELine(line []byte) (out []byte, isD
 	if r.dropUsageOnly && block != nil && wrapper == "" && hasEmptyChoices(response) {
 		return nil, true, true
 	}
-	if !r.rewritesCounts() || !rewritable(wrapper) || !r.applyTokenCounts(block) {
+	if !r.rewriteBlock(block, wrapper) {
 		return line, true, false
 	}
 	updated := make([]byte, 0, len(line))
@@ -560,6 +569,23 @@ func (r *cachedTokensUsageRewriter) observe(response map[string]json.RawMessage)
 		r.onUsage(block)
 	}
 	return block, wrapper
+}
+
+// rewriteBlock applies the configured rewrite to a usage block found under
+// wrapper and reports whether it changed. A cache-ledger rewrite covers the
+// Messages message_start block under "message" too; the cached-token rewrite
+// does not, since that block follows another schema.
+func (r *cachedTokensUsageRewriter) rewriteBlock(block map[string]any, wrapper string) bool {
+	if block == nil {
+		return false
+	}
+	if r.cache != nil {
+		if r.apiType == reqcommon.APITypeMessages {
+			return (wrapper == "" || wrapper == reqcommon.FieldMessage) && setMessagesUsage(block, *r.cache)
+		}
+		return rewritable(wrapper) && setOpenAIUsage(block, *r.cache, r.apiType)
+	}
+	return r.rewritesCounts() && rewritable(wrapper) && r.applyTokenCounts(block)
 }
 
 // rewritable reports whether the cached-token rewrite applies to a usage block

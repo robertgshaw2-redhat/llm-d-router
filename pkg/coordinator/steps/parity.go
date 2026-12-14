@@ -122,11 +122,14 @@ func idsForwardedIn(body map[string]any, apiType reqcommon.APIType) bool {
 
 // parityResponseWriter returns the writer a leg's response is streamed
 // through, and the function that flushes whatever it buffered. Without a
-// prefill count and without a parity check the client gets the worker's bytes
-// untouched; with only a check the writer is a passthrough that reads usage on
-// the side.
+// prefill count, a parity check or a ledger answer the client gets the
+// worker's bytes untouched; with only a check, or a ledger answer in report-only
+// mode, the writer is a passthrough that reads usage on the side. With a ledger
+// answer the flush function also records the ledger's reads against the
+// engine's once a usage block passed through.
 func parityResponseWriter(reqCtx *pipeline.RequestContext, check *parityCheck, injected bool) (http.ResponseWriter, func() error) {
-	if reqCtx.PrefillCachedTokens == nil && reqCtx.PrefillCreatedCacheTokens == nil && check == nil {
+	ledger := reqCtx.LedgerCacheUsage
+	if reqCtx.PrefillCachedTokens == nil && reqCtx.PrefillCreatedCacheTokens == nil && check == nil && ledger == nil {
 		return reqCtx.ResponseWriter, func() error { return nil }
 	}
 	opts := usage.Options{
@@ -134,10 +137,42 @@ func parityResponseWriter(reqCtx *pipeline.RequestContext, check *parityCheck, i
 		CreatedCacheTokens: reqCtx.PrefillCreatedCacheTokens,
 		DropUsageOnlyFrame: injected,
 	}
+	var observers []func(map[string]any)
 	if check != nil {
-		opts.OnUsage = check.onUsage
+		observers = append(observers, check.onUsage)
 	}
-	return usage.NewResponseWriter(reqCtx.ResponseWriter, opts, reqCtx.Stream)
+	var engine usage.EngineUsage
+	if ledger != nil {
+		apiType := reqcommon.DetectAPIType(reqCtx.OriginalPath)
+		if !reqCtx.LedgerReportOnly {
+			opts.Cache, opts.APIType = ledger, apiType
+		}
+		observers = append(observers, usage.ObserveEngineUsage(apiType, &engine))
+	}
+	switch len(observers) {
+	case 0:
+	case 1:
+		opts.OnUsage = observers[0]
+	default:
+		opts.OnUsage = func(block map[string]any) {
+			for _, observe := range observers {
+				observe(block)
+			}
+		}
+	}
+	writer, finalize := usage.NewResponseWriter(reqCtx.ResponseWriter, opts, reqCtx.Stream)
+	if ledger == nil {
+		return writer, finalize
+	}
+	return writer, func() error {
+		err := finalize()
+		// A forced stream that falls back passes no usage block, so only the
+		// attempt the client received is recorded.
+		if engine.Reported {
+			recordLedgerComparison(reqCtx, engine)
+		}
+		return err
+	}
 }
 
 // applyForcedUsage does for a forced reply's usage block what

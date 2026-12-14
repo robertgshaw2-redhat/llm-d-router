@@ -1669,12 +1669,12 @@ func TestServeGRPC_RecordsTTFTForClientStreams(t *testing.T) {
 }
 
 func TestInferenceRoute(t *testing.T) {
-	require.Equal(t, coordmetrics.RouteChatCompletions, inferenceRoute(reqcommon.PathChatCompletions))
-	require.Equal(t, coordmetrics.RouteCompletions, inferenceRoute(reqcommon.PathCompletions))
-	require.Equal(t, coordmetrics.RouteResponses, inferenceRoute(reqcommon.PathResponses))
-	require.Equal(t, coordmetrics.RouteMessages, inferenceRoute(reqcommon.PathMessages))
-	require.Equal(t, coordmetrics.RouteGenerate, inferenceRoute(reqcommon.PathVLLMGenerate))
-	require.Equal(t, coordmetrics.RouteUnknown, inferenceRoute("/other"))
+	require.Equal(t, coordmetrics.RouteChatCompletions, coordmetrics.InferenceRoute(reqcommon.PathChatCompletions))
+	require.Equal(t, coordmetrics.RouteCompletions, coordmetrics.InferenceRoute(reqcommon.PathCompletions))
+	require.Equal(t, coordmetrics.RouteResponses, coordmetrics.InferenceRoute(reqcommon.PathResponses))
+	require.Equal(t, coordmetrics.RouteMessages, coordmetrics.InferenceRoute(reqcommon.PathMessages))
+	require.Equal(t, coordmetrics.RouteGenerate, coordmetrics.InferenceRoute(reqcommon.PathVLLMGenerate))
+	require.Equal(t, coordmetrics.RouteUnknown, coordmetrics.InferenceRoute("/other"))
 }
 
 func TestClassifyGRPCPipelineError_Upstream4xxMessage(t *testing.T) {

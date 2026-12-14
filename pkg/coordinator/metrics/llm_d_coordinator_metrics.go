@@ -322,3 +322,85 @@ var promptTokenMismatchTotal = prometheus.NewCounterVec(
 	},
 	parityLabels,
 )
+
+// Cache ledger family. Recorded by the cache-ledger step, and for the
+// comparison with the engine by the decode step once the response is
+// complete. Token counters are recorded for answered requests only, so
+// read_tokens / prompt_tokens is the hit rate the ledger reports, and
+// compared_tokens holds the ledger's and the engine's reads over the same
+// requests.
+var (
+	cacheLedgerRequests = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_requests_total",
+			Help:      metricsutil.HelpMsgWithStability("Requests the cache-ledger step handled, by result.", compbasemetrics.ALPHA),
+		},
+		withLabel(routeLabel, "result"),
+	)
+
+	cacheLedgerPromptTokens = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_prompt_tokens_total",
+			Help:      metricsutil.HelpMsgWithStability("Prompt tokens of the requests the cache ledger answered.", compbasemetrics.ALPHA),
+		},
+		withLabel(modelLabel, "route"),
+	)
+
+	cacheLedgerReadTokens = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_read_tokens_total",
+			Help:      metricsutil.HelpMsgWithStability("Prompt tokens the cache ledger reported as read from the cache: the hits clients are billed for.", compbasemetrics.ALPHA),
+		},
+		withLabel(modelLabel, "route"),
+	)
+
+	cacheLedgerWriteTokens = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_write_tokens_total",
+			Help:      metricsutil.HelpMsgWithStability("Prompt tokens the cache ledger reported as written to the cache, by TTL.", compbasemetrics.ALPHA),
+		},
+		append(withLabel(modelLabel, "route"), "ttl"),
+	)
+
+	cacheLedgerComparedTokens = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_compared_tokens_total",
+			Help:      metricsutil.HelpMsgWithStability("Over answered requests whose engine reported a cache count: their prompt tokens, the ledger's reads, and the engine's.", compbasemetrics.ALPHA),
+		},
+		append(withLabel(modelLabel, "route"), "source"),
+	)
+
+	cacheLedgerHitGap = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_hit_gap_ratio",
+			Help:      metricsutil.HelpMsgWithStability("Per compared request, (ledger reads - engine reads) / prompt tokens. Positive is a hit billed that the engine missed.", compbasemetrics.ALPHA),
+			Buckets:   prometheus.LinearBuckets(-1, 0.1, 21),
+		},
+		routeLabel,
+	)
+
+	cacheLedgerBreakpoints = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_breakpoints_total",
+			Help:      metricsutil.HelpMsgWithStability("Cache breakpoints of answered requests, by how they were located or why they were dropped.", compbasemetrics.ALPHA),
+		},
+		withLabel(routeLabel, "result"),
+	)
+
+	cacheLedgerPhaseDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Subsystem: LLMDRouterCoordinatorSubsystem,
+			Name:      "cache_ledger_phase_duration_seconds",
+			Help:      metricsutil.HelpMsgWithStability("Latency of the cache-ledger step by phase: locate (breakpoint renders), ledger (the gRPC call), and total.", compbasemetrics.ALPHA),
+			Buckets:   prometheus.ExponentialBuckets(0.0001, 2, 16),
+		},
+		[]string{"phase"},
+	)
+)

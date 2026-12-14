@@ -543,6 +543,53 @@ pipeline:
         # mm_payload: none
 
     # -------------------------------------------------------------------
+    # cache-ledger: optional, and when enabled it must follow render.
+    # Bills prompt-cache hits on retention instead of on what an engine
+    # happened to keep: the step hashes the rendered prompt in full blocks
+    # and asks the cache ledger (cmd/cache-ledger) how many leading blocks
+    # the tenant sent within the TTL, following the caching rules of the
+    # request's API: /v1/messages caches the prefixes its cache_control
+    # markers name, /v1/chat/completions and /v1/responses cache at
+    # OpenAI's breakpoints, and other APIs cache every prefix. The answer
+    # replaces the cache read and write counts in the usage block the
+    # client receives. The tenant is read from the x-llm-d-tenant header,
+    # which the gateway must set after authentication. Requests without
+    # it, and requests the ledger fails to answer within timeout, report
+    # the engine's counts. See docs/cache_ledger.md.
+    # Uncomment to enable.
+    # -------------------------------------------------------------------
+    # - type: cache-ledger
+    #   params:
+    #     # address is the ledger's gRPC host:port. Required.
+    #     address: "cache-ledger:9500"
+    #     # block_size is the billing granularity in tokens; a trailing
+    #     # partial block is never billed as cached. Default 16.
+    #     # block_size: 16
+    #     # timeout bounds the ledger call. Default 100ms.
+    #     # timeout: 100ms
+    #     # min_cacheable_tokens drops shorter breakpoints and prefix
+    #     # hits. Default 1024.
+    #     # min_cacheable_tokens: 1024
+    #     # A breakpoint before the end of the prompt is located by
+    #     # rendering the request cut after it, at render_address
+    #     # (usually the render step's address). Without it such
+    #     # breakpoints are dropped. render_cache_size positions are
+    #     # remembered, so a shared system prompt is rendered once.
+    #     # render_address: "http://localhost:8000"
+    #     # render_timeout: 5s
+    #     # render_cache_size: 4096
+    #     # openai_cache_mode is breakpoints (GPT-5.6 and later) or
+    #     # prefix (earlier models: every prefix, for
+    #     # prompt_cache_retention). Default breakpoints.
+    #     # openai_cache_mode: breakpoints
+    #     # ttl is the prefix-mode retention. Omitted uses the ledger's
+    #     # --default-ttl; the ledger caps it at --max-ttl.
+    #     # ttl: 5m
+    #     # cached_tokens_increment rounds prefix-mode hits down to a
+    #     # multiple of itself. Default 128.
+    #     # cached_tokens_increment: 128
+
+    # -------------------------------------------------------------------
     # conditional-decode: optional shortcut. The coordinator probes the
     # decode worker first. If the EPP's gate does not require remote
     # prefill (the prompt is short, or little of it is uncached), the

@@ -35,7 +35,8 @@ import (
 // must precede routing), so it is only valid in first position. The tokens-in
 // format (worker_format=tokens) and forward_prompt_token_ids send token IDs
 // that only the render step produces, so both require a render step in the
-// pipeline.
+// pipeline. The cache-ledger step hashes those token IDs, so it must follow a
+// render step.
 func validatePipeline(p config.PipelineConfig) error {
 	if err := config.ValidateWorkerProtocol(p.WorkerProtocol); err != nil {
 		return err
@@ -51,6 +52,9 @@ func validatePipeline(p config.PipelineConfig) error {
 	for i, s := range p.Steps {
 		if s.Type == asyncbroker.StepName && i > 0 {
 			return fmt.Errorf("the %q step must be the first pipeline step, found it at position %d", asyncbroker.StepName, i+1)
+		}
+		if s.Type == steps.CacheLedgerStepName && !hasRender {
+			return fmt.Errorf("the %q step must follow a %q step", steps.CacheLedgerStepName, steps.RenderStepName)
 		}
 		if s.Type == steps.RenderStepName {
 			hasRender = true

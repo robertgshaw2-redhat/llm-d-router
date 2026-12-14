@@ -51,6 +51,9 @@ const (
 	// it before preserving router-owned body fields and removes it before
 	// forwarding the request upstream.
 	TrustedCallerAuthHeaderKey = "x-llm-d-trusted-caller-auth" //#nosec G101 -- HTTP header name, not a credential
+	// TenantHeaderKey carries the tenant a request is accounted to. The
+	// gateway sets it after authenticating the client.
+	TenantHeaderKey = "x-llm-d-tenant"
 
 	// DefaultFairnessID is the default fairness ID used when no ID is provided in the request.
 	// This ensures that requests without explicit fairness identifiers are still grouped and managed by the Flow Control
@@ -214,6 +217,38 @@ const (
 // where those events carry usage; the Messages message_start event wraps its
 // object under FieldMessage the same way.
 const FieldResponse = "response"
+
+// Anthropic Messages cache-write usage fields. cache_creation splits the
+// written tokens by the TTL they were written with.
+const (
+	FieldCacheCreation          = "cache_creation"
+	FieldEphemeral5mInputTokens = "ephemeral_5m_input_tokens" //#nosec G101 -- JSON field name, not a credential
+	FieldEphemeral1hInputTokens = "ephemeral_1h_input_tokens" //#nosec G101 -- JSON field name, not a credential
+)
+
+// OpenAI cache-write usage fields, inside the usage details object beside
+// cache_write_tokens: they split it by TTL.
+const (
+	FieldCacheWriteTokensDetails = "cache_write_tokens_details" //#nosec G101 -- JSON field name, not a credential
+	FieldTTL30mTokens            = "ttl_30m_tokens"             //#nosec G101 -- JSON field name, not a credential
+	FieldTTL12hTokens            = "ttl_12h_tokens"             //#nosec G101 -- JSON field name, not a credential
+)
+
+// Prompt-caching request fields. On the Anthropic Messages API a
+// cache_control object may sit at the top level of the request, which marks
+// the last block, or on a tool, a system block, or a message content block.
+// On the OpenAI APIs prompt_cache_options sets the request's mode and TTL, and
+// prompt_cache_breakpoint marks a content part; prompt_cache_retention is the
+// retention of models that cache every prefix.
+const (
+	FieldSystem                = "system"
+	FieldCacheControl          = "cache_control"
+	FieldTTL                   = "ttl"
+	FieldMode                  = "mode"
+	FieldPromptCacheOptions    = "prompt_cache_options"
+	FieldPromptCacheBreakpoint = "prompt_cache_breakpoint"
+	FieldPromptCacheRetention  = "prompt_cache_retention"
+)
 
 // Server-sent event framing for streamed responses. SGLang sends the bare
 // marker as an event payload, the OpenAI APIs send the framed line.

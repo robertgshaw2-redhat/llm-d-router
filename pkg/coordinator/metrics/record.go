@@ -202,3 +202,42 @@ func streamLabelValue(stream bool) string {
 func IncPromptTokenMismatch(modelName, apiType string, idsForwarded bool) {
 	promptTokenMismatchTotal.WithLabelValues(boundModel(modelName), apiType, strconv.FormatBool(idsForwarded)).Inc()
 }
+
+// IncCacheLedgerRequests counts one request the cache-ledger step handled.
+func IncCacheLedgerRequests(route, result string) {
+	cacheLedgerRequests.WithLabelValues(boundRoute(route), result).Inc()
+}
+
+// RecordCacheLedgerTokens records the token counts of one answered request.
+// writes maps a TTL label such as "5m" to the tokens written with it.
+func RecordCacheLedgerTokens(modelName, route string, prompt, read int, writes map[string]int) {
+	model, route := boundModel(modelName), boundRoute(route)
+	cacheLedgerPromptTokens.WithLabelValues(model, route).Add(float64(prompt))
+	cacheLedgerReadTokens.WithLabelValues(model, route).Add(float64(read))
+	for ttl, n := range writes {
+		cacheLedgerWriteTokens.WithLabelValues(model, route, ttl).Add(float64(n))
+	}
+}
+
+// RecordCacheLedgerComparison records the ledger's and the engine's cache
+// reads for one request whose engine reported a count.
+func RecordCacheLedgerComparison(modelName, route string, prompt, ledger, engine int) {
+	model, route := boundModel(modelName), boundRoute(route)
+	cacheLedgerComparedTokens.WithLabelValues(model, route, ComparedPrompt).Add(float64(prompt))
+	cacheLedgerComparedTokens.WithLabelValues(model, route, ComparedLedger).Add(float64(ledger))
+	cacheLedgerComparedTokens.WithLabelValues(model, route, ComparedEngine).Add(float64(engine))
+	if prompt > 0 {
+		cacheLedgerHitGap.WithLabelValues(route).Observe(float64(ledger-engine) / float64(prompt))
+	}
+}
+
+// IncCacheLedgerBreakpoints counts one breakpoint by how it was located or
+// why it was dropped.
+func IncCacheLedgerBreakpoints(route, result string) {
+	cacheLedgerBreakpoints.WithLabelValues(boundRoute(route), result).Inc()
+}
+
+// RecordCacheLedgerPhase observes the duration of one cache-ledger step phase.
+func RecordCacheLedgerPhase(phase string, d time.Duration) {
+	cacheLedgerPhaseDuration.WithLabelValues(phase).Observe(d.Seconds())
+}

@@ -22,6 +22,14 @@ import "go.opentelemetry.io/otel/attribute"
 
 // Custom llm-d router trace attributes.
 const (
+	// LLMDCoordinatorCacheLedgerBreakpointsKey: The cache breakpoints the cache-ledger step asked the ledger about.
+	LLMDCoordinatorCacheLedgerBreakpointsKey = attribute.Key("llm_d.coordinator.cache_ledger.breakpoints")
+	// LLMDCoordinatorCacheLedgerReadTokensKey: The prompt tokens the cache ledger reported as read from the cache.
+	LLMDCoordinatorCacheLedgerReadTokensKey = attribute.Key("llm_d.coordinator.cache_ledger.read_tokens")
+	// LLMDCoordinatorCacheLedgerResultKey: How the cache-ledger step handled the request.
+	LLMDCoordinatorCacheLedgerResultKey = attribute.Key("llm_d.coordinator.cache_ledger.result")
+	// LLMDCoordinatorCacheLedgerWriteTokensKey: The prompt tokens the cache ledger reported as written to the cache.
+	LLMDCoordinatorCacheLedgerWriteTokensKey = attribute.Key("llm_d.coordinator.cache_ledger.write_tokens")
 	// LLMDCoordinatorPipelineExecutionPathKey: The step combination a request took.
 	LLMDCoordinatorPipelineExecutionPathKey = attribute.Key("llm_d.coordinator.pipeline.execution_path")
 	// LLMDCoordinatorPipelineStepCountKey: The number of steps configured in the pipeline.
@@ -285,6 +293,26 @@ const (
 	// LLMDToolCallingToolCountKey: The bucketed number of tool definitions.
 	LLMDToolCallingToolCountKey = attribute.Key("llm_d.tool_calling.tool_count")
 )
+
+// LLMDCoordinatorCacheLedgerBreakpoints: The cache breakpoints the cache-ledger step asked the ledger about.
+func LLMDCoordinatorCacheLedgerBreakpoints(value int) attribute.KeyValue {
+	return LLMDCoordinatorCacheLedgerBreakpointsKey.Int(value)
+}
+
+// LLMDCoordinatorCacheLedgerReadTokens: The prompt tokens the cache ledger reported as read from the cache.
+func LLMDCoordinatorCacheLedgerReadTokens(value int) attribute.KeyValue {
+	return LLMDCoordinatorCacheLedgerReadTokensKey.Int(value)
+}
+
+// LLMDCoordinatorCacheLedgerResult: How the cache-ledger step handled the request.
+func LLMDCoordinatorCacheLedgerResult(value string) attribute.KeyValue {
+	return LLMDCoordinatorCacheLedgerResultKey.String(value)
+}
+
+// LLMDCoordinatorCacheLedgerWriteTokens: The prompt tokens the cache ledger reported as written to the cache.
+func LLMDCoordinatorCacheLedgerWriteTokens(value int) attribute.KeyValue {
+	return LLMDCoordinatorCacheLedgerWriteTokensKey.Int(value)
+}
 
 // LLMDCoordinatorPipelineExecutionPath: The step combination a request took.
 func LLMDCoordinatorPipelineExecutionPath(value string) attribute.KeyValue {
