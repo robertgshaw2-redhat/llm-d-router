@@ -378,6 +378,7 @@ Ledger flags:
 | `--local-cache-ttl` | `1m` | Local cache lifetime with `--store=redis`; `0` disables the local cache. |
 | `--flush-interval` | `200ms` | How often queued refreshes are written to Redis. |
 | `--sweep-interval` | `30s` | How often expired in-process entries are dropped. |
+| `--max-entries` | `0` | With `--store=memory`, the most block hashes and markers held (70-80 bytes of heap each); a new entry past it is not recorded, so a later hit on it is reported as a miss instead of the process running out of memory. `0` is unbounded. |
 
 ### Monitoring only
 

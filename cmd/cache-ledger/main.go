@@ -56,6 +56,7 @@ func main() {
 	defaultTTL := pflag.Duration("default-ttl", 5*time.Minute, "retention for a request that names no TTL")
 	maxTTL := pflag.Duration("max-ttl", 24*time.Hour, "upper bound on a requested retention. The default admits the longest TTL the OpenAI and Anthropic APIs offer.")
 	maxBlocks := pflag.Int("max-blocks", 65536, "maximum block hashes in one request")
+	maxEntries := pflag.Int64("max-entries", 0, "with --store=memory, the most block hashes and breakpoint markers held; a new entry past it is not recorded (a later hit on it is reported as a miss) rather than growing the process. Measured at 70-80 bytes of heap per entry. 0 is unbounded.")
 	sweepInterval := pflag.Duration("sweep-interval", 30*time.Second, "how often in-process entries past their expiry are dropped")
 	localCacheTTL := pflag.Duration("local-cache-ttl", time.Minute, "with --store=redis, how long this replica keeps entries it recorded, answering hits on them without Redis. Zero sends every lookup to Redis.")
 	flushInterval := pflag.Duration("flush-interval", 200*time.Millisecond, "with --local-cache-ttl, how often TTL refreshes of locally matched entries are written to Redis. Other replicas see a refresh up to this late.")
@@ -84,6 +85,7 @@ func main() {
 		storeKind:     *storeKind,
 		redisURL:      *redisURL,
 		sweepInterval: *sweepInterval,
+		maxEntries:    *maxEntries,
 		localCacheTTL: *localCacheTTL,
 		flushInterval: *flushInterval,
 		server:        cfg,
@@ -99,6 +101,7 @@ type options struct {
 	storeKind     string
 	redisURL      string
 	sweepInterval time.Duration
+	maxEntries    int64
 	localCacheTTL time.Duration
 	flushInterval time.Duration
 	server        cacheledger.ServerConfig
@@ -118,6 +121,7 @@ func run(opts options) error {
 	switch opts.storeKind {
 	case storeMemory:
 		mem := cacheledger.NewMemoryStore()
+		mem.SetMaxEntries(opts.maxEntries)
 		mem.RegisterMetrics(reg)
 		g.Go(func() error {
 			mem.Run(gctx, opts.sweepInterval)

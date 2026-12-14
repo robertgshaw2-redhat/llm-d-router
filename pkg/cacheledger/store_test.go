@@ -251,3 +251,38 @@ func TestRedisKeyDoesNotCollideAcrossTenants(t *testing.T) {
 		t.Fatal("distinct tenants produced the same key")
 	}
 }
+
+func TestMemoryStoreMaxEntries(t *testing.T) {
+	ctx := context.Background()
+	s := NewMemoryStore()
+	s.SetMaxEntries(3)
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+
+	if _, err := s.MatchAndTouch(ctx, "t", []uint64{1, 2, 3, 4, 5}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if blocks, _ := s.size(); blocks != 3 {
+		t.Fatalf("held %d entries, want the bound of 3", blocks)
+	}
+	if got := s.budget.dropped.Load(); got != 2 {
+		t.Errorf("dropped %d, want 2", got)
+	}
+	m, _ := s.MatchAndTouch(ctx, "t", []uint64{1, 2, 3, 4, 5}, time.Minute)
+	if m.Blocks != 3 {
+		t.Errorf("matched %d blocks, want the 3 recorded", m.Blocks)
+	}
+
+	// Expired entries are swept and free the budget.
+	now = now.Add(2 * time.Minute)
+	s.sweep()
+	if got := s.budget.held.Load(); got != 0 {
+		t.Fatalf("held %d after the sweep, want 0", got)
+	}
+	if _, err := s.MatchAndTouch(ctx, "t", []uint64{6, 7, 8}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if blocks, _ := s.size(); blocks != 3 {
+		t.Errorf("held %d entries after the sweep, want 3", blocks)
+	}
+}

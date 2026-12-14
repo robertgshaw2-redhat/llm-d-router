@@ -19,6 +19,7 @@ package cacheledger
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cespare/xxhash/v2"
@@ -34,10 +35,39 @@ const memoryShards = 64
 type MemoryStore struct {
 	shards [memoryShards]memoryShard
 	now    func() time.Time
+	budget *entryBudget
+}
+
+// SetMaxEntries bounds the block hashes and breakpoint markers the store
+// holds; zero or less removes the bound. Call it before the store is used.
+func (s *MemoryStore) SetMaxEntries(n int64) {
+	s.budget.max = max(n, 0)
+}
+
+// entryBudget bounds the entries a MemoryStore holds, block hashes and
+// breakpoint markers together, so a burst of unique prompts cannot grow the
+// process past its memory limit. A new entry past the bound is not recorded:
+// the ledger then under-reports a later hit on it, which fails open, instead
+// of running out of memory. Refreshing an entry already held is always
+// allowed.
+type entryBudget struct {
+	max     int64 // zero: unbounded
+	held    atomic.Int64
+	dropped atomic.Int64
+}
+
+func (b *entryBudget) take() bool {
+	if b.held.Add(1) > b.max && b.max > 0 {
+		b.held.Add(-1)
+		b.dropped.Add(1)
+		return false
+	}
+	return true
 }
 
 type memoryShard struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	budget *entryBudget
 	// tenants maps tenant to block hash to expiry.
 	tenants map[string]map[uint64]time.Time
 	// breakpoints maps tenant to the hash a breakpoint ends on to the
@@ -47,8 +77,9 @@ type memoryShard struct {
 
 // NewMemoryStore returns an empty MemoryStore.
 func NewMemoryStore() *MemoryStore {
-	s := &MemoryStore{now: time.Now}
+	s := &MemoryStore{now: time.Now, budget: &entryBudget{}}
 	for i := range s.shards {
+		s.shards[i].budget = s.budget
 		s.shards[i].tenants = make(map[string]map[uint64]time.Time)
 		s.shards[i].breakpoints = make(map[string]map[uint64]time.Time)
 	}
@@ -97,7 +128,11 @@ func (s *MemoryStore) MatchBreakpoints(_ context.Context, tenant string, hashes 
 	}
 	mark := func(blocks int) {
 		h, expiry := hashes[blocks-1], now.Add(ttls[blocks-1])
-		if exp, found := markers[h]; !found || exp.Before(expiry) {
+		exp, found := markers[h]
+		if !found && !sh.budget.take() {
+			return
+		}
+		if !found || exp.Before(expiry) {
 			markers[h] = expiry
 		}
 	}
@@ -148,7 +183,11 @@ func (sh *memoryShard) extend(tenant string, hashes []uint64, expiry time.Time) 
 		sh.tenants[tenant] = entries
 	}
 	for _, h := range hashes {
-		if exp, found := entries[h]; !found || exp.Before(expiry) {
+		exp, found := entries[h]
+		if !found && !sh.budget.take() {
+			continue
+		}
+		if !found || exp.Before(expiry) {
 			entries[h] = expiry
 		}
 	}
@@ -188,6 +227,18 @@ func (s *MemoryStore) RegisterMetrics(reg prometheus.Registerer) {
 			_, markers := s.size()
 			return float64(markers)
 		}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "llm_d_cache_ledger_memory_max_entries",
+			Help: "Bound on the block hashes and breakpoint markers the in-memory store holds (--max-entries); 0 is unbounded.",
+		}, func() float64 {
+			return float64(s.budget.max)
+		}),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "llm_d_cache_ledger_memory_dropped_entries_total",
+			Help: "New entries the in-memory store did not record because it held --max-entries. Each can turn a later hit into a reported miss.",
+		}, func() float64 {
+			return float64(s.budget.dropped.Load())
+		}),
 	)
 }
 
@@ -211,21 +262,24 @@ func (s *MemoryStore) sweep() {
 	for i := range s.shards {
 		sh := &s.shards[i]
 		sh.mu.Lock()
-		sweepExpired(sh.tenants, now)
-		sweepExpired(sh.breakpoints, now)
+		swept := sweepExpired(sh.tenants, now) + sweepExpired(sh.breakpoints, now)
 		sh.mu.Unlock()
+		s.budget.held.Add(-swept)
 	}
 }
 
-func sweepExpired(tenants map[string]map[uint64]time.Time, now time.Time) {
+func sweepExpired(tenants map[string]map[uint64]time.Time, now time.Time) int64 {
+	var swept int64
 	for tenant, entries := range tenants {
 		for h, exp := range entries {
 			if !exp.After(now) {
 				delete(entries, h)
+				swept++
 			}
 		}
 		if len(entries) == 0 {
 			delete(tenants, tenant)
 		}
 	}
+	return swept
 }
