@@ -588,6 +588,19 @@ pipeline:
     #     # cached_tokens_increment rounds prefix-mode hits down to a
     #     # multiple of itself. Default 128.
     #     # cached_tokens_increment: 128
+    #     # cache_mode is api (each API's own caching rules, above) or
+    #     # prefix (every prefix on every API, as an engine's prefix
+    #     # cache does, with ttl). Default api.
+    #     # cache_mode: api
+    #     # report_only records the ledger's answer in metrics only: the
+    #     # client sees the engine's cache counts. Default false.
+    #     # report_only: false
+    #     # tenant_header names the header the tenant is read from.
+    #     # Default x-llm-d-tenant.
+    #     # tenant_header: x-llm-d-tenant
+    #     # default_tenant accounts requests without that header to one
+    #     # tenant. Default none: such requests are skipped.
+    #     # default_tenant: ""
 
     # -------------------------------------------------------------------
     # conditional-decode: optional shortcut. The coordinator probes the

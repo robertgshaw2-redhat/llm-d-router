@@ -353,6 +353,11 @@ steps:
       # Prefix mode, and the other APIs:
       ttl: 5m                        # omitted: ledger --default-ttl
       cached_tokens_increment: 128   # hits round down to a multiple
+      # Monitoring without billing:
+      cache_mode: api                # prefix: every prefix on every API, ignoring breakpoints
+      report_only: false             # true: metrics only, clients see the engine's counts
+      tenant_header: x-llm-d-tenant
+      default_tenant: ""             # tenant for requests without the header; empty skips them
   - type: prefill
   - type: decode
 ```
@@ -373,6 +378,18 @@ Ledger flags:
 | `--local-cache-ttl` | `1m` | Local cache lifetime with `--store=redis`; `0` disables the local cache. |
 | `--flush-interval` | `200ms` | How often queued refreshes are written to Redis. |
 | `--sweep-interval` | `30s` | How often expired in-process entries are dropped. |
+
+### Monitoring only
+
+To measure retention-based hit rates before billing on them, run one ledger
+replica with `--store=memory` and set `report_only: true`: clients keep the
+engine's counts, and `llm_d_coordinator_cache_ledger_read_tokens_total` over
+`prompt_tokens_total` is the hit rate the ledger would bill. Without a gateway
+that sets the tenant, `default_tenant` puts every request in one namespace,
+which is the sharing an engine's prefix cache allows; `cache_mode: prefix`
+counts every retained prefix, which is that cache with unlimited memory and a
+`ttl` expiry. The coordinator image also carries the ledger binary
+(`/cache-ledger`).
 
 ## Observability
 

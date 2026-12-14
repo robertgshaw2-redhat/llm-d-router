@@ -32,12 +32,19 @@ COPY config/coordinator/ config/coordinator/
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -ldflags="${LDFLAGS} -X github.com/llm-d/llm-d-router/version.CommitSHA=${COMMIT_SHA} -X github.com/llm-d/llm-d-router/version.BuildRef=${BUILD_REF}" \
     -o bin/coordinator ./cmd/coordinator/...
+# The cache ledger ships in the coordinator image too, so a prototype runs it
+# from the same build (command: ["/cache-ledger"]). Dockerfile.cache-ledger
+# builds it alone.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    -ldflags="${LDFLAGS} -X github.com/llm-d/llm-d-router/version.CommitSHA=${COMMIT_SHA} -X github.com/llm-d/llm-d-router/version.BuildRef=${BUILD_REF}" \
+    -o bin/cache-ledger ./cmd/cache-ledger/...
 
 # Runtime stage
 FROM ${BASE_IMAGE}
 
 WORKDIR /
 COPY --from=builder /workspace/bin/coordinator /coordinator
+COPY --from=builder /workspace/bin/cache-ledger /cache-ledger
 COPY --from=builder /workspace/config/coordinator/ /config/coordinator/
 
 USER 65532:65532
